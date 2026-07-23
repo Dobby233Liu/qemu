@@ -70,31 +70,25 @@ static void ati_set_dirty(const ATI2DCtx *ctx)
     VGACommonState *vga = ctx->vga;
     DisplaySurface *ds = qemu_console_surface(vga->con);
     unsigned int bypp = ctx->bpp / 8;
-    QemuRect dirty;
-    hwaddr dirty_start;
-    hwaddr dirty_end;
-    hwaddr visible_start = vga->vbe_start_addr * 4;
-    hwaddr visible_end = visible_start +
-                         vga->vbe_regs[VBE_DISPI_INDEX_YRES] *
-                         vga->vbe_line_offset;
-    hwaddr start;
-    hwaddr end;
-
-    qemu_rect_intersect(&ctx->dst, &ctx->scissor, &dirty);
-    if (!dirty.width || !dirty.height) {
-        return;
-    }
-    dirty_start = ctx->dst_offset + dirty.x * bypp +
-                  dirty.y * ctx->dst_stride;
-    dirty_end = dirty_start + dirty.width * bypp +
-                (dirty.height - 1) * ctx->dst_stride;
-    start = MAX(visible_start, dirty_start);
-    end = MIN(visible_end, dirty_end);
+    hwaddr dirty_start = ctx->dst_offset + ctx->dst.x * bypp +
+                         ctx->dst.y * ctx->dst_stride;
+    hwaddr dirty_end = dirty_start + ctx->dst.width * bypp +
+                       (ctx->dst.height - 1) * ctx->dst_stride;
+    /*
+     * The blit may be outside of the visible screen (e.g. virtual desktops.)
+     * Dirty only the intersection of the visible screen and the blit.
+     */
+    hwaddr vis_start = vga->vbe_start_addr * 4;
+    hwaddr vis_end = vis_start + vga->vbe_regs[VBE_DISPI_INDEX_YRES] *
+                       vga->vbe_line_offset;
+    hwaddr start = MAX(vis_start, dirty_start);
+    hwaddr end = MIN(vis_end, dirty_end);
 
     (void)ds;
     DPRINTF("%p %u ds: %p %d %d rop: %x\n", vga->vram_ptr, vga->vbe_start_addr,
             surface_data(ds), surface_stride(ds), surface_bits_per_pixel(ds),
             ctx->rop3 >> 16);
+
     if (start < end) {
         memory_region_set_dirty(&vga->vram, start, end - start);
     }
@@ -173,9 +167,8 @@ static bool ati_2d_do_blt(const ATI2DCtx *ctx, uint8_t use_pixman)
         return false;
     }
     if (ctx->dst.x > 0x3fff || ctx->dst.y > 0x3fff ||
-        ctx->dst_bits >= vram_end - bypp ||
-        ctx->dst_bits + ctx->dst.x * bypp + (ctx->dst.y + ctx->dst.height) *
-        ctx->dst_stride >= vram_end - bypp) {
+        ctx->dst_bits >= vram_end - bypp || ctx->dst_bits + ctx->dst.x * bypp +
+        (ctx->dst.y + ctx->dst.height) * ctx->dst_stride >= vram_end - bypp) {
         qemu_log_mask(LOG_UNIMP, "blt outside vram not implemented\n");
         return false;
     }
